@@ -1,0 +1,204 @@
+<protocol name="cosmic_privileged_global_v1">
+  <copyright>
+    Copyright © 2026 System76
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="request access to privileged Wayland globals">
+    This protocol allows sandboxed clients to request access to privileged
+    Wayland globals that are filtered by the compositor's security policy.
+
+    The compositor identifies the requesting client through its Wayland
+    security context (e.g. Flatpak sandbox). No explicit app_id is needed
+    in the protocol — the compositor already knows who the client is.
+
+    When a client requests access, the compositor may check cached permission
+    decisions, present a consent dialog to the user, or delegate the dialog
+    to a desktop portal. The result is delivered asynchronously.
+
+    This protocol does not define which globals are eligible for permission
+    grants. The set of permissionable globals is a compositor policy decision.
+    A compositor may choose to grant access to some privileged globals
+    (e.g. zwlr_layer_shell_v1, ext_data_control_manager_v1) while refusing
+    to ever grant others. Requesting an interface that the compositor does
+    not support granting will simply result in a denied status. Compositor
+    implementations should document which globals they support granting
+    through this mechanism.
+
+    After receiving a granted result, the client must disconnect and
+    reconnect to the Wayland display to see the newly available globals.
+    Global visibility is evaluated at connection time and cannot change
+    for an existing connection.
+  </description>
+
+  <interface name="cosmic_privileged_global_manager_v1" version="1">
+    <description summary="manager for requesting access to privileged globals">
+      A global interface for requesting access to privileged Wayland globals
+      that are not visible to the client due to the compositor's security
+      policy.
+
+      This global is always advertised to all clients, including those in
+      sandboxed environments. Unsandboxed clients that already see all
+      globals have no need to use this protocol.
+
+      A client creates a cosmic_privileged_global_request_v1 object, adds one or
+      more interface names to it, optionally sets a human-readable reason,
+      and then commits the request. The compositor responds with per-interface
+      results.
+    </description>
+
+    <request name="create_request">
+      <description summary="create a permission request">
+        Create a new permission request object. The client should add
+        interfaces and optionally set a reason before calling commit.
+      </description>
+      <arg name="id" type="new_id" interface="cosmic_privileged_global_request_v1"/>
+    </request>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the permission manager">
+        Indicates that the client has finished using the permission manager.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="cosmic_privileged_global_request_v1" version="1">
+    <description summary="a pending permission request">
+      Represents a pending request for access to one or more privileged
+      Wayland globals. The client builds the request by calling add_interface
+      one or more times, optionally sets a reason with set_reason, then
+      calls commit to submit the request.
+
+      After commit, the compositor will send one result event per requested
+      interface, followed by a done event. The client must not send any
+      requests after commit, except destroy.
+
+      If the client destroys this object before receiving done, the
+      compositor may cancel any pending consent dialog.
+    </description>
+
+    <enum name="error">
+      <entry name="already_committed" value="0"
+        summary="commit was called more than once"/>
+      <entry name="no_interfaces" value="1"
+        summary="commit was called without any add_interface calls"/>
+      <entry name="request_after_commit" value="2"
+        summary="add_interface or set_reason was called after commit"/>
+    </enum>
+
+    <request name="add_interface">
+      <description summary="add a global interface to the request">
+        Add a Wayland global interface name to this permission request.
+        May be called multiple times to request access to several globals
+        at once.
+
+        The compositor may show a single consent dialog for all requested
+        interfaces, or handle them individually.
+
+        It is a protocol error to call this after commit.
+      </description>
+      <arg name="interface" type="string"
+        summary="name of the Wayland global interface (e.g. zwlr_layer_shell_v1)"/>
+    </request>
+
+    <request name="set_reason">
+      <description summary="set a human-readable reason for the request">
+        Provide a short human-readable explanation of why the client needs
+        access to the requested globals. The compositor may display this
+        text in a consent dialog.
+
+        If called multiple times, only the last value is used.
+
+        It is a protocol error to call this after commit.
+      </description>
+      <arg name="reason" type="string"
+        summary="human-readable reason for the access request"/>
+    </request>
+
+    <request name="commit">
+      <description summary="submit the permission request">
+        Submit the permission request to the compositor. The compositor
+        will check cached decisions and may present a consent dialog to
+        the user.
+
+        After this call, the client must not call add_interface or
+        set_reason. It is a protocol error to call commit more than once,
+        or to call commit without at least one add_interface call.
+
+        The compositor will respond with one result event per requested
+        interface, followed by a done event.
+      </description>
+    </request>
+
+    <enum name="status">
+      <entry name="granted" value="0"
+        summary="access has been granted"/>
+      <entry name="denied" value="1"
+        summary="access has been denied"/>
+    </enum>
+
+    <enum name="persistence">
+      <entry name="not_persisted" value="0"
+        summary="decision applies to this session only"/>
+      <entry name="persisted" value="1"
+        summary="decision has been saved permanently"/>
+    </enum>
+
+    <event name="result">
+      <description summary="result for a single interface">
+        Reports the permission decision for one of the requested interfaces.
+
+        The status indicates whether access was granted or denied. The
+        persist argument indicates whether the decision was saved
+        permanently (the user will not be asked again on future launches)
+        or applies only to the current session.
+
+        If status is granted, the client should disconnect and reconnect
+        to the Wayland display after receiving the done event to see the
+        newly available global.
+      </description>
+      <arg name="interface" type="string"
+        summary="the interface name this result applies to"/>
+      <arg name="status" type="uint" enum="status"
+        summary="whether access was granted or denied"/>
+      <arg name="persist" type="uint" enum="persistence"
+        summary="whether the decision was persisted"/>
+    </event>
+
+    <event name="done">
+      <description summary="all results have been sent">
+        Signals that all result events for this request have been sent.
+
+        After receiving this event, the client should destroy this object.
+        If any interfaces were granted, the client should disconnect and
+        reconnect to see the newly available globals.
+      </description>
+    </event>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the permission request">
+        Destroy this permission request object. If called before the done
+        event, the compositor may cancel any pending consent dialog and
+        the results are undefined.
+      </description>
+    </request>
+  </interface>
+</protocol>

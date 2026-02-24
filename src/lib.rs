@@ -89,6 +89,18 @@ pub mod toplevel_management {
     }
 }
 
+pub mod privileged_global {
+    //! Request access to privileged Wayland globals from sandboxed clients.
+
+    #[allow(missing_docs)]
+    pub mod v1 {
+        wayland_protocol!(
+            "./unstable/cosmic-privileged-global-unstable-v1.xml",
+            []
+        );
+    }
+}
+
 pub mod overlap_notify {
     //! Get overlap notifications for layer surfaces
 
